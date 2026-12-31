@@ -63,7 +63,7 @@ ORDER BY seats DESC, sequence
 LIMIT 1
 ```
 
-If you only need to resolve an invoice dispute, saving the seat count on the invoice may suffice.
+**A billing dispute.** The booking history shows that A held three seats before cancelling two. It cannot tell you when an invoice was issued. If the only question is how many seats were billed, save that count on the invoice. To reconstruct the booking as it appeared at billing time, also record the exact booking version used to issue the invoice.
 
 **Several independent consumers.** Consider Usable Flowcore when another service needs the same history, or when rebuilding a report puts too much load on the booking database. A [Pathways](/guides/flowcore-pathways/) consumer can read retained events into a separate PostgreSQL view. You still own the event contract, reliable publishing, retention decisions and recovery checks. Compare those costs and [service charges](https://www.usable.dev/flowcore#pricing) with running the history table yourself.
 
