@@ -69,10 +69,20 @@ If you only need to resolve an invoice dispute, saving the seat count on the inv
 
 ## Try the integration in stages
 
+The optional tests use the SDK from the same checkout and Zod 4.6.7. The published Pathways 3.2.2 package requires Zod 3. From `examples/booking-replay`, build and install the local package before running the integration tests.
+
+```sh
+(cd ../.. && deno task build:npm)
+npm ci --ignore-scripts
+npm run check
+```
+
+These steps need Deno 2, npm and network access to download dependencies. The first demo and report tests work without them.
+
 | Test | What it exercises | What you need |
 | --- | --- | --- |
 | `node demo.ts` | Local calculation and duplicate delivery | Node.js |
-| `npm ci --ignore-scripts` then `npm test` | Published Pathways package with simulated HTTP responses | npm registry access for installation |
+| `npm test` | Local Pathways package with simulated HTTP responses | Installed packages |
 | `node postgres.ts` | PostgreSQL running sum and two temporary reports | Installed packages and a disposable database |
 | `node sandbox.ts read` | Two fresh reads from the platform | Installed packages and a populated sandbox with read access |
 | `node postgres.ts flowcore` | Retained events to temporary PostgreSQL reports | Both the sandbox and the database |
