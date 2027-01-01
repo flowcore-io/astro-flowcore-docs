@@ -1,0 +1,65 @@
+---
+title: Replay events older than your Kafka retention window
+description: Check the earliest readable offset in each partition. Recover an older range from a verified copy, handle overlapping deliveries and detect a gap before rebuilding a report.
+sidebar:
+  label: Replay beyond Kafka retention
+---
+
+What if I need to replay events older than my Kafka retention window? **Check what is still readable first.** A new consumer can start at the earliest available offset in each partition. Once the only copy of an event is gone, resetting offsets cannot bring it back.
+
+Suppose the booking screen shows four seats held. You need the peak before cancellations and the number of minutes with six or more seats held. The oldest readable change is already the third of the day. **Use an earlier copy only if you can verify the combined history. Otherwise withhold the peak.**
+
+## Check the replay boundary
+
+1. Identify the required facts, opening state and end of the reporting period. Record the first available offset and the exclusive end offset of **each** partition. Check the source's own records for what should be present. Kafka offsets are partition positions. They do not establish a global business order or prove that every change was published.
+2. Inspect [topic retention and cleanup settings](https://kafka.apache.org/42/configuration/topic-configs/). With delete cleanup, time and size limits apply to log segments. A locally removed segment may still be available through tiered storage. [Log compaction](https://kafka.apache.org/42/design/design/#log-compaction) can remove earlier values for a key even while the latest value survives.
+3. Use a separate reader and destination. For a group consumer, [auto.offset.reset](https://kafka.apache.org/42/configuration/consumer-configs/) applies when there is no usable committed offset. Setting it to `earliest` does not rewind a valid group position. Leave the production group's offsets alone.
+
+For a read-only check with the Kafka command-line tools, set `BROKERS` and `TOPIC` for your authorized cluster. Add your usual client configuration if required. Compare the two results by partition.
+
+```sh
+kafka-get-offsets.sh --bootstrap-server "$BROKERS" --topic "$TOPIC" --time earliest
+kafka-get-offsets.sh --bootstrap-server "$BROKERS" --topic "$TOPIC" --time latest
+```
+
+For example, `seats:0:2` and `seats:0:5` describe partition 0 starting at offset 2 and ending before 5. Offsets can have gaps. Check the records themselves and allow for the topic advancing between commands.
+
+### What if nobody saved a receipt?
+
+Look for independent evidence such as the original application's transaction journal, or a verified backup and all subsequent changes. Match the period, opening state, IDs, order and business values. A new checksum of the surviving files cannot establish completeness. A balance snapshot plus later events may answer questions about later balances. It cannot reveal a peak that happened before the snapshot.
+
+## Try a missing prefix without a broker
+
+Use Git and Node.js 22.18 or later. The [recovery example](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/retention.ts) models the consumer's inputs with five synthetic events. It needs no packages, account or network after cloning.
+
+```sh
+git clone --depth 1 https://github.com/flowcore-io/flowcore-pathways.git
+cd flowcore-pathways/examples/booking-replay
+node retention.ts
+node --test retention.test.ts
+```
+
+```text
+Changes 3 to 5 alone: incomplete history. No report.
+Verified changes: 5 from 6 deliveries.
+Peak: 7 at 09:24 UTC, 4 left, 14 minutes at 6+ seats.
+```
+
+One producer assigned positions 1 through 5 across two bookings. A reader saved 1 through 3 before the first two expired. Its next read contains 3 through 5. The reader merges both sets by stable business ID, rejects conflicting copies and verifies the ordered result against a [separate producer receipt](/guides/flowcore-pathways/event-recovery/#know-what-you-can-recover). With multiple producers, establish how to order related changes and verify each source before combining them.
+
+Expect four passing tests. One substitutes a [different day with identical closing balances](/guides/flowcore-pathways/booking-replay/#give-another-team-a-new-question). All five positions are present, but the receipt fails.
+
+To try the same five changes from a test topic, save only the decoded JSON values, one per line, in `saved.ndjson` and `remaining.ndjson`. For example, the overlapping value is `{"sequence":3,"id":"b1","at":"09:24","booking":"B","delta":4}`. Run `node retention.ts saved.ndjson remaining.ndjson`. The files contain raw application values. The reader uses the independent receipt for this particular example. For another stream, supply its own contract and evidence.
+
+## Choose how to retain the next year's events
+
+| What you already have | Where to start | What to check |
+| --- | --- | --- |
+| Kafka holds every required change | Replay with an independent consumer. | Topic settings, compaction keys, access, oldest retrievable event and catch-up rate. |
+| Kafka carries recent changes and you keep an archive | Backfill from the archive, then read Kafka with overlap. | Capture the handoff positions before the live range advances. Check duplicates, gaps and version changes. |
+| A PostgreSQL journal covers the full period | [Rebuild a new read model beside the old one](/guides/flowcore-pathways/postgresql-read-model/). | Read load, consistency and how another team gets a feed. |
+| Several services need their own rebuild schedules | Consider recording accepted events in Usable Flowcore and using Pathways readers for each destination. | Confirm retention, publishing, access and cost. [Measure recovery time](/guides/flowcore-pathways/event-recovery/#size-a-replay-while-bookings-continue) and keep a verified export. |
+
+In the last design, PostgreSQL can continue serving the booking screen while a planning service reads the same history independently. If Kafka is already in the system, define which write is authoritative and how to retry delivery before adding a second store. Starting a new store today cannot recover yesterday's missing changes.
+
+[Try the planning reader with retained Flowcore events](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#usable-flowcore-with-a-separate-consumer) in a provisioned sandbox. Compare the setup, storage, transfer and recovery work against your existing Kafka arrangement. The local exercise measures neither service's throughput.

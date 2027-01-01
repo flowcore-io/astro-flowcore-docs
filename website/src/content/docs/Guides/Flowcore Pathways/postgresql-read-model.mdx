@@ -1,0 +1,87 @@
+---
+title: Rebuild a PostgreSQL read model after a schema change
+description: Keep a booking screen available while you build a new PostgreSQL projection, check it against the old table, and answer a new question from the same history.
+sidebar:
+  label: Rebuild a PostgreSQL read model
+---
+
+Can I rebuild a PostgreSQL read model after a schema change? **Yes, if you still have the facts the new table needs.** If your application already keeps a complete journal in PostgreSQL, start there.
+
+A booking screen shows one seat for A and three for B. A new support screen needs to show how many seats each customer added and released. The planning team also wants to know how long six or more seats were reserved. Adding columns to the four-seat balance cannot tell you either answer.
+
+## Can you keep the history of booking changes?
+
+Run this [TypeScript example](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay) with Git and Node.js 22.18 or later. After cloning, no network, account, packages or database are needed.
+
+```sh
+git clone --depth 1 https://github.com/flowcore-io/flowcore-pathways.git
+cd flowcore-pathways/examples/booking-replay
+node handoff.ts
+node --test handoff.test.ts
+```
+
+Expect four passing tests. The support view shows 3 seats added and 2 released for A, 4 added and 1 released for B. Both days end at A = 1, B = 3. On the first day the peak is **7** and the venue spends **14 minutes** at six or more seats. On the second day the peak is **5** and the duration is **zero**. The difference is the [order of two changes](/guides/flowcore-pathways/booking-replay/#give-another-team-a-new-question). A snapshot of the final balances fits both histories.
+
+## Build the replacement beside the old table
+
+Try the original day in a fresh session on a disposable PostgreSQL database. The five rows below stand in for a complete, verified stream that starts empty. In the [runnable integration](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/postgres.ts), the reader checks IDs, retries and the closing sequence before staging the rows.
+
+```sql
+BEGIN;
+CREATE TEMP TABLE seat_changes (
+  sequence integer PRIMARY KEY, at time NOT NULL,
+  booking text NOT NULL, delta integer NOT NULL
+);
+INSERT INTO seat_changes VALUES
+  (1, '09:14', 'A',  2), (2, '09:21', 'A',  1),
+  (3, '09:24', 'B',  4), (4, '09:38', 'A', -2),
+  (5, '09:45', 'B', -1);
+
+CREATE TEMP TABLE booking_v1 AS
+  SELECT booking, sum(delta) AS held
+  FROM seat_changes GROUP BY booking;
+
+CREATE TEMP TABLE booking_v2 AS
+  SELECT booking, sum(greatest(delta, 0)) AS added,
+         sum(greatest(-delta, 0)) AS released, max(at) AS last_change
+  FROM seat_changes GROUP BY booking;
+
+SELECT * FROM booking_v2 ORDER BY booking;
+
+-- Any mismatch, including a missing or extra booking, blocks a switch.
+SELECT booking, held, added - released AS rebuilt
+FROM booking_v1 FULL JOIN booking_v2 USING (booking)
+WHERE held IS DISTINCT FROM added - released;
+
+-- Measure each interval until the next change. Stop at the last observation.
+WITH levels AS (
+  SELECT sum(delta) OVER (ORDER BY sequence) AS seats,
+         lead(at) OVER (ORDER BY sequence) - at AS span
+  FROM seat_changes
+)
+SELECT sum(span) FILTER (WHERE seats >= 6) AS at_least_six,
+       sum(span) FILTER (WHERE seats >= 5) AS at_least_five
+FROM levels;
+ROLLBACK;
+```
+
+Expect A to have added 3 and released 2, last changed at 09:38. B added 4 and released 1, last changed at 09:45. The comparison returns **zero rows**. The rollback removes all three temporary tables. Compare the new fields against their source changes as well. Matching balances alone cannot validate the new columns.
+
+The last query gives **00:14:00** and **00:21:00**. Change the threshold without changing the booking writer.
+
+## Change the database schema without downtime
+
+[CREATE TABLE AS](https://www.postgresql.org/docs/16/sql-createtableas.html) takes a one-time copy. The exercise above ends at position 5. It does not test a live cutover. To keep checkout available, give the new projection its own progress record and rehearse these steps under your expected load.
+
+1. Establish a consistent source boundary and a way to resume from it. With a PostgreSQL journal, coordinate the [snapshot](https://www.postgresql.org/docs/16/transaction-iso.html) and change feed. A sequence allocated before commit can leave a lower number still in flight.
+2. Replay the required history into the new schema while the old one serves reads. Handle earlier event versions explicitly. Keep mail, billing and other external actions out of both projections.
+3. Apply subsequent changes idempotently. Commit the database change and the reader's progress together. Compare both models at the same boundary. Check missing rows, totals and the new business rule before routing reads to the new one.
+4. Keep the old reader current until the rollback window closes. Test an interruption and restart before switching traffic.
+
+## Decide who keeps the history
+
+- **One application.** A PostgreSQL journal written in the same transaction as the booking may be enough. If you only need the billed seat count, store it on the invoice.
+- **Several independently rebuilt destinations.** With event sourcing, the writer validates changes and records accepted events in Usable Flowcore. PostgreSQL can keep serving the application. A separate consumer using [Pathways, the TypeScript library for Flowcore](/guides/flowcore-pathways/), can compute duration without credentials to that database. This separation of writes and read models is CQRS.
+- **An existing stream.** Check [how far back Kafka can replay](/guides/flowcore-pathways/kafka-retention/) before adding another service. If PostgreSQL owns writes, use reliable delivery such as a transactional outbox to avoid losing a change between two writes.
+
+Compare the work of operating a journal, exports and feeds with service charges, publishing, reader checkpoints and verification. [Try both PostgreSQL schemas with the local fixture, a saved file or a Flowcore sandbox](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#rebuild-the-application-database). Only the sandbox path needs platform access. [Estimate recovery time and storage](/guides/flowcore-pathways/event-recovery/) with your own workload.

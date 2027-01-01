@@ -72,7 +72,7 @@ With event sourcing, the application validates a booking change and stores the a
 - **Booking application.** Keep reading balances from the original PostgreSQL table. Build a new table with seats added, seats released and last change time. For every booking, check that additions minus releases match the original balance before switching.
 - **Planning service.** A second [Pathways](/guides/flowcore-pathways/) consumer can rebuild the capacity report without access to the first database or its application. It can change the counting rule independently.
 
-The exercise uses a closed stream and temporary tables. A live migration also needs a way to catch up with incoming writes and reconcile both versions before switching.
+The exercise uses a closed stream and temporary tables. [Rebuild a PostgreSQL read model after a schema change](/guides/flowcore-pathways/postgresql-read-model/) for a SQL rehearsal and the steps to catch up before switching. If you already use Kafka, [check how far back the topic can replay](/guides/flowcore-pathways/kafka-retention/) before trusting the report.
 
 Try [exporting the events and recovering offline](/guides/flowcore-pathways/event-recovery/). The standalone reader verifies the copy against a separate receipt. You can then estimate the storage and recovery time for your own workload.
 
