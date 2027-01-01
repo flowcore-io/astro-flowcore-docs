@@ -1,6 +1,6 @@
 ---
 title: Rebuild a booking report from past events in TypeScript
-description: Find peak seat reservations before cancellations, fix a counting bug and replay events without repeating emails or charges. Compare PostgreSQL with Usable Flowcore.
+description: Rebuild a PostgreSQL read model and a planning service from the same booking events. Find peak reservations without repeating emails or charges.
 sidebar:
   label: Replay a booking report
 ---
@@ -52,7 +52,29 @@ A read model is a copy shaped for a particular question. Build it separately fro
 
 If you only kept today's balances, the peak is unknown. Event storage helps only for facts you recorded and retained.
 
-## Choose where to keep the history
+## Give another team a new question
+
+The booking screen shows one seat for A and three for B. Your planning team asks how long six or more seats were held between 09:14 and 09:45. What could you tell them if all you had was that screen?
+
+```sh
+node handoff.ts
+node --test handoff.test.ts
+```
+
+On the original day the answer is **14 minutes**, from 09:24 until 09:38. In a second history, A releases two seats at 09:24 and B books four at 09:38. The screen ends up identical, yet the peak is five. The answer is **zero minutes**. Change the rule to five or more and you get 21 minutes and seven minutes respectively. Neither history records attendance.
+
+[The planning service](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/capacity.ts) needs just the events and an independently supplied closing position. It measures intervals between changes and stops at the last observation. The tests withhold an event, then retry with a complete history in reverse order and duplicate deliveries.
+
+## Change the database while keeping the history
+
+With event sourcing, the application validates a booking change and stores the accepted fact in Usable Flowcore. With CQRS, each reader builds the view it needs. Here the same retained events feed two destinations.
+
+- **Booking application.** Keep reading balances from the original PostgreSQL table. Build a new table with seats added, seats released and last change time. For every booking, check that additions minus releases match the original balance before switching.
+- **Planning service.** A second [Pathways](/guides/flowcore-pathways/) consumer can rebuild the capacity report without access to the first database or its application. It can change the counting rule independently.
+
+The exercise uses a closed stream and temporary tables. A live migration also needs a way to catch up with incoming writes and reconcile both versions before switching.
+
+## When a simpler solution works
 
 **One application with PostgreSQL.** If the booking transaction already saves each change, use a window function. The [SQL example](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/postgres.ts) computes the total after each change and picks the earliest maximum.
 
@@ -65,7 +87,7 @@ LIMIT 1
 
 **A billing dispute.** The booking history shows that A held three seats before cancelling two. It cannot tell you when an invoice was issued. If the only question is how many seats were billed, save that count on the invoice. To reconstruct the booking as it appeared at billing time, also record the exact booking version used to issue the invoice.
 
-**Several independent consumers.** Consider Usable Flowcore when another service needs the same history, or when rebuilding a report puts too much load on the booking database. A [Pathways](/guides/flowcore-pathways/) consumer can read retained events into a separate PostgreSQL view. You still own the event contract, reliable publishing, retention decisions and recovery checks. Compare those costs and [service charges](https://www.usable.dev/flowcore#pricing) with running the history table yourself.
+When several teams need to replay the same history independently, compare the work of maintaining your own event store and distribution with [Flowcore service charges](https://www.usable.dev/flowcore#pricing) and integration work. You still own the event contract, reliable publishing, retention decisions and recovery checks.
 
 ## Try the integration in stages
 
@@ -83,8 +105,9 @@ These steps need Deno 2, npm and network access to download dependencies. The fi
 | --- | --- | --- |
 | `node demo.ts` | Local calculation and duplicate delivery | Node.js |
 | `npm test` | Local Pathways package with simulated HTTP responses | Installed packages |
-| `node postgres.ts` | PostgreSQL running sum and two temporary reports | Installed packages and a disposable database |
+| `node postgres.ts` | Two PostgreSQL schemas, duration checks and two report rebuilds | Installed packages and a disposable database |
+| `node handoff.ts flowcore` | Planning service reading the original day directly, alternate day simulated | Installed packages and sandbox read access |
 | `node sandbox.ts read` | Two fresh reads from the platform | Installed packages and a populated sandbox with read access |
 | `node postgres.ts flowcore` | Retained events to temporary PostgreSQL reports | Both the sandbox and the database |
 
-Follow the [setup and cleanup instructions](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#compare-two-sources-for-the-same-sql-report) before using the database or platform. Only the separate seed command writes events. It needs an empty, isolated sandbox and permission to incur any charges. The local tests cannot verify a hosted round trip.
+Follow the [setup and cleanup instructions](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#try-the-pathways-and-postgresql-integration) before using the database or platform. Only the separate seed command writes events. It needs an empty, isolated sandbox and permission to incur any charges. The local tests cannot verify a hosted round trip.
