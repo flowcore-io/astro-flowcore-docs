@@ -6,7 +6,7 @@ const { name, light, dark, alt } = Astro.props;
 
 <script>
   var updateImages = function () {
-    var images = document.querySelectorAll(".theme-aware-image");
+    var images = document.querySelectorAll<HTMLImageElement>(".theme-aware-image");
     var theme = document.documentElement.dataset.theme;
 
     if (theme === "dark") {

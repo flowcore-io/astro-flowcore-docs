@@ -7,6 +7,13 @@ import { TabItem, Tabs } from '@astrojs/starlight/components';
 
 Flowcore Pathways is a TypeScript library for building event-driven applications on the Flowcore platform. It provides type-safe event publishing, schema validation with Zod, webhook routing, and handler registration — all through a single builder API.
 
+New to event replay? [Rebuild a booking report from past events in TypeScript](/guides/flowcore-pathways/booking-replay/).
+Start with synthetic data and no account. Then rebuild a PostgreSQL schema and a separate service from the same events with Pathways.
+
+[Export events and test offline recovery](/guides/flowcore-pathways/event-recovery/) to check for missing changes, plan retention and estimate how fast a new reader must catch up.
+
+Already running an application? [Rebuild a PostgreSQL read model after a schema change](/guides/flowcore-pathways/postgresql-read-model/) or [recover events older than your Kafka retention window](/guides/flowcore-pathways/kafka-retention/). Both guides use the same five seat changes.
+
 ## Architecture
 
 Events flow through the Flowcore platform in a pipeline:

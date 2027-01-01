@@ -1,0 +1,81 @@
+---
+title: Export events and test offline recovery
+description: Verify an independent copy of event history, rebuild a read model, and estimate retention, replay speed and storage costs while writes continue.
+sidebar:
+  label: Export and recover events
+---
+
+Can you rebuild a report if the service that stored the events is unavailable? Try it on five booking changes, then calculate how quickly your own readers would have to catch up. The [booking example](/guides/flowcore-pathways/booking-replay/) uses TypeScript and Node.js 22.18 or later.
+
+## Restore without an account
+
+After cloning the [Pathways repository](https://github.com/flowcore-io/flowcore-pathways), run the following from its root. No package installation or network connection is needed.
+
+```sh
+cd examples/booking-replay
+out=$(mktemp -d)
+node export.ts fixture "$out/events.ndjson"
+node portable/archive.ts "$out/events.ndjson" producer.json
+node restore.ts "$out/events.ndjson"
+node --test archive.test.ts
+```
+
+You should see **five verified events**, **seven seats at 09:24 UTC**, four seats left and 14 minutes with at least six seats held. A test copies just the reader, business rules and receipt into a new directory and runs them there.
+
+## Export events from a Flowcore sandbox
+
+To export events with Pathways, follow the [private sandbox setup](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#try-the-pathways-and-postgresql-integration) first. This reader expects exactly the five original booking changes. Use a key limited to reading the sandbox metadata and events. From `examples/booking-replay` run
+
+```sh
+out=$(mktemp -d)
+node export.ts flowcore "$out/from-sandbox.ndjson"
+node portable/archive.ts "$out/from-sandbox.ndjson" producer.json
+node restore.ts "$out/from-sandbox.ndjson"
+```
+
+Only the export needs service access. The exported events should give the same report as the local exercise. With the PostgreSQL driver and a disposable database configured, `node postgres.ts archive "$out/from-sandbox.ndjson"` also compares two schemas.
+
+## Know what you can recover
+
+The [open format and reader](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay/portable) are part of this example. The file is newline-delimited JSON. It carries a source, schema version, stable business IDs, producer sequence, observation times and application fields. A separate producer receipt gives the expected last sequence and a digest of the complete file. Obtain it independently, before a failure. A checksum calculated only from a download cannot detect an event missing from that download.
+
+The example assumes one ordered producer, one schema and a history small enough to fit in memory. If business order spans several producers, define how to reconcile their positions first. Keep transport receipts, schemas, required metadata, files, encryption keys, permissions and consumer checkpoints in your recovery plan. Restrict access to copies and apply your retention and deletion policies.
+
+The [CLI stream command](/guides/flowcore-cli/stream-cli/) can retrieve a time range. To use another source, map its application fields to the format and check coverage against producer records. A successful range read alone cannot prove completeness.
+
+## Check retention and backups
+
+If your recent events are in Kafka, [test the overlap between a saved copy and the remaining stream](/guides/flowcore-pathways/kafka-retention/) before relying on the copy.
+
+- **Hot storage.** Check the effective time to live for the actual ingestion route. The [ingestion options](/guides/ingestion/ingestion-options/#hot-storage-ttl) distinguish hot storage from the archive. Reading older, archived data can take longer. Ephemeral events can expire without an archived copy.
+- **History from day one.** Confirm the earliest recoverable event, retention period for each tier, region, handling of storage limits, and what a successful write acknowledges. Verify an older range against producer receipts periodically. Include the slowest range in recovery tests.
+- **Your copy.** The [service terms](https://www.usable.dev/flowcore/terms-of-service) describe regular backups, customer responsibility for critical backups and when access ends. Agree on recovery objectives and practical export rights. Maintain a verified copy under your control before cancelling. Do not assume an export window after termination.
+
+## Rehearse a database change
+
+For the [PostgreSQL schema change](/guides/flowcore-pathways/postgresql-read-model/), start with two temporary tables and compare the old and new seat counts before considering a live switch.
+
+1. Pick a producer position and record the expected IDs, count and content. Leave the current read model in service. Give the replacement reader access only to the inputs and its own destination. Exclude payment, email and notification credentials.
+2. Read through that position. Expect overlap and out-of-order delivery. An event inserted behind a cursor may require a fresh read from an earlier position. Stop on conflicting IDs, gaps, a missing tail or an unexpected digest. Keep the last verified copy.
+3. Interrupt the export before publishing. Restart with the previous verified file and the remaining changes. Verify that repeating the operation leaves the file and results unchanged. See the [restart example](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay/portable#restart-an-interrupted-export).
+4. Keep accepting writes while the replacement reads the older history. Catch up to a new agreed position. Check the old and new projections at the **same** position, and compare an independent report. Persist each destination's state and position together.
+5. Test a second restore without service access. Measure time to the first usable result and to the final verified position. Switch only after reconciliation and keep a rollback path. Moving the writer also needs a single point of cutover to prevent lost or double writes.
+
+## Size a replay while bookings continue
+
+What replay speed will meet your deadline? Count the unique events you must apply to an empty destination, then add the writes that arrive while it catches up.
+
+Assume 100,000 changes per day, 1,000 **metered** bytes per change, three 365-day years and a 24-hour recovery target. These illustrative inputs give 109.5 million events and 109.5 decimal GB. Replace the assumptions with measured figures from your workload.
+
+```sh
+node budget.ts --daily 100000 --bytes 1000 --years 3 --hours 24 --gb 100 --monthly 400
+node budget.ts --daily 100000 --bytes 1000 --years 3 --hours 24 --gb 1000 --monthly 1000
+```
+
+- At 100 GB, the assumed history fits for 1,000 whole days. The [calculator](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/budget.ts) leaves the three-year fee empty because 1,095 days would exceed the supplied capacity.
+- At 1,000 GB and a flat USD 1,000 per month, 36 months of base fees would cost USD 36,000. Check [current prices](https://www.usable.dev/flowcore#pricing), billing units, taxes, overages, retrieval, transfer, backup storage and the cost of running your readers. Confirm how growth and upgrades are billed. The calculation assumes a fixed price and constant volume.
+- A reader must process **at least 1,269 verified events per second** to catch up in 24 hours at this steady arrival rate. Divide the backlog by the recovery window in seconds, add incoming events per second and round up. Leave headroom for bursts, retries, cold reads and verification.
+
+The advertised plan throughput does not establish the speed of your end-to-end recovery. Time an empty destination from startup through committed, verified results. Measure recent and archived ranges separately. Record the bytes, duplicate count, parallelism, retries, backlog and concurrent writes. Supply `--rate` only with a measured, sustained number of unique events applied per second. If the reader cannot outpace incoming writes, the backlog will never clear at that rate.
+
+For one application that already keeps a complete history, start by checking its existing backup and restore path. When several services need to change independently, compare the cost and work of delivering the same verified history to each.

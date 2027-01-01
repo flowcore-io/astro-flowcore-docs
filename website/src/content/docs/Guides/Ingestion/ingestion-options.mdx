@@ -55,12 +55,10 @@ You can also add metadata to the event by adding a `base64` encoded stringified 
 
 ### Hot Storage TTL
 
-You can customize how long the event is stored in hot storage before it is
-deleted by setting `ttl-on/stored-event` to `"true"` in the metadata object. This accepts `d`, `h`, `m`, `s`. 
-The maximum value is 7 days, this can be increased for higher subscription levels.
+To request a hot storage duration, set `ttl-on/stored-event` in the metadata object to a duration string such as `"5d"`. The units are days (`d`), hours (`h`), minutes (`m`) and seconds (`s`). Confirm the effective limits for your service and ingestion route before relying on a particular duration.
 
 <Card title="Information" icon="information">
-  When the event is deleted from hot storage it will still be available at a reduced speed from cold storage, this does not affect how you query the event, and is handled transparently for you.
+  For retained, archived events, the same query can read from cold storage after hot storage expires. Expect slower reads. Check archive coverage and [test recovery](/guides/flowcore-pathways/event-recovery/) separately.
 </Card>
 
 ### Ephemeral events

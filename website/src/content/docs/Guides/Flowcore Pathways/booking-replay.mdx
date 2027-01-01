@@ -1,0 +1,115 @@
+---
+title: Rebuild a booking report from past events in TypeScript
+description: Rebuild a PostgreSQL read model and a planning service from the same booking events. Find peak reservations without repeating emails or charges.
+sidebar:
+  label: Replay a booking report
+---
+
+A venue has four seats reserved now. The manager needs to know when the most seats were booked at once. Checkout already works, and the confirmation emails have gone out. Can you answer the new question without running checkout again?
+
+## Run the example without an account
+
+Use Git and Node.js 22.18 or later. The [example source](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay) includes five synthetic changes. After cloning, you can disconnect from the network. You do not need to install packages for this step.
+
+```sh
+git clone --depth 1 https://github.com/flowcore-io/flowcore-pathways.git
+cd flowcore-pathways/examples/booking-replay
+node demo.ts
+node --test report.test.ts
+```
+
+```text
+Old report: 5 reserved, 2 cancelled
+Peak: 7 seats at 09:24 UTC
+Corrected: 4 reserved (A: 1, B: 3), 3 cancelled
+Both rebuilds agree, including duplicate deliveries.
+```
+
+## Find the busiest moment
+
+Start with an empty venue. Each row is a change in the number of seats held for a single performance.
+
+| Time (UTC) | Change | A | B | Total |
+| --- | --- | ---: | ---: | ---: |
+| 09:14 | A reserves two seats | 2 | 0 | 2 |
+| 09:21 | A adds one | 3 | 0 | 3 |
+| 09:24 | B reserves four | 3 | 4 | **7** |
+| 09:38 | A cancels two | 1 | 4 | 5 |
+| 09:45 | B cancels one | 1 | 3 | 4 |
+
+The old report counted two cancellation **events**. Those events released three **seats**. In `report.ts`, the corrected calculation adds each signed change to a running total. It keeps the first time that total reaches a new high.
+
+Try changing the number of seats B reserves from four to five in `fixture.ts`. Run `node demo.ts` again. The peak rises to eight and five seats remain. Restore the original value before running the tests or using the sandbox.
+
+## Rebuild without repeating external actions
+
+A read model is a copy shaped for a particular question. Build it separately from the system that confirms bookings and takes payments.
+
+1. Check the period, opening balances and last sequence supplied by the producer. The example expects changes 1 through 5. Removing even the last event makes the rebuild fail.
+2. Use the stable business ID to collapse retries. A repeated ID with different data is an error. Order the changes by the producer's sequence across both bookings. Delivery time can differ from booking time.
+3. Replay into a fresh destination. Give the reader no access to mail or payment clients. The example repeats the input and checks that both results agree.
+4. For a live report, reconcile at a known position, apply newer changes and switch readers only after the new copy catches up. Keep the previous view for rollback.
+
+If you only kept today's balances, the peak is unknown. Event storage helps only for facts you recorded and retained.
+
+## Give another team a new question
+
+The booking screen shows one seat for A and three for B. Your planning team asks how long six or more seats were held between 09:14 and 09:45. What could you tell them if all you had was that screen?
+
+```sh
+node handoff.ts
+node --test handoff.test.ts
+```
+
+On the original day the answer is **14 minutes**, from 09:24 until 09:38. In a second history, A releases two seats at 09:24 and B books four at 09:38. The screen ends up identical, yet the peak is five. The answer is **zero minutes**. Change the rule to five or more and you get 21 minutes and seven minutes respectively. Neither history records attendance.
+
+[The planning service](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/capacity.ts) needs just the events and an independently supplied closing position. It measures intervals between changes and stops at the last observation. The tests withhold an event, then retry with a complete history in reverse order and duplicate deliveries.
+
+## Change the database while keeping the history
+
+With event sourcing, the application validates a booking change and stores the accepted fact in Usable Flowcore. With CQRS, each reader builds the view it needs. Here the same retained events feed two destinations.
+
+- **Booking application.** Keep reading balances from the original PostgreSQL table. Build a new table with seats added, seats released and last change time. For every booking, check that additions minus releases match the original balance before switching.
+- **Planning service.** A second [Pathways](/guides/flowcore-pathways/) consumer can rebuild the capacity report without access to the first database or its application. It can change the counting rule independently.
+
+The exercise uses a closed stream and temporary tables. [Rebuild a PostgreSQL read model after a schema change](/guides/flowcore-pathways/postgresql-read-model/) for a SQL rehearsal and the steps to catch up before switching. If you already use Kafka, [check how far back the topic can replay](/guides/flowcore-pathways/kafka-retention/) before trusting the report.
+
+Try [exporting the events and recovering offline](/guides/flowcore-pathways/event-recovery/). The standalone reader verifies the copy against a separate receipt. You can then estimate the storage and recovery time for your own workload.
+
+## When a simpler solution works
+
+**One application with PostgreSQL.** If the booking transaction already saves each change, use a window function. The [SQL example](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/postgres.ts) computes the total after each change and picks the earliest maximum.
+
+```sql
+SELECT at, sum(delta) OVER (ORDER BY sequence) AS seats
+FROM seat_changes
+ORDER BY seats DESC, sequence
+LIMIT 1
+```
+
+**A billing dispute.** The booking history shows that A held three seats before cancelling two. It cannot tell you when an invoice was issued. If the only question is how many seats were billed, save that count on the invoice. To reconstruct the booking as it appeared at billing time, also record the exact booking version used to issue the invoice.
+
+When several teams need to replay the same history independently, compare the work of maintaining your own event store and distribution with [Flowcore service charges](https://www.usable.dev/flowcore#pricing) and integration work. You still own the event contract, reliable publishing, retention decisions and recovery checks.
+
+## Try the integration in stages
+
+The optional tests use the SDK from the same checkout and Zod 4.6.7. The published Pathways 3.2.2 package requires Zod 3. From `examples/booking-replay`, build and install the local package before running the integration tests.
+
+```sh
+(cd ../.. && deno task build:npm)
+npm ci --ignore-scripts
+npm run check
+```
+
+These steps need Deno 2, npm and network access to download dependencies. The first demo and report tests work without them.
+
+| Test | What it exercises | What you need |
+| --- | --- | --- |
+| `node demo.ts` | Local calculation and duplicate delivery | Node.js |
+| `npm test` | Local Pathways package with simulated HTTP responses | Installed packages |
+| `node postgres.ts` | Two PostgreSQL schemas, duration checks and two report rebuilds | Installed packages and a disposable database |
+| `node handoff.ts flowcore` | Planning service reading the original day directly, alternate day simulated | Installed packages and sandbox read access |
+| `node sandbox.ts read` | Two fresh reads from the platform | Installed packages and a populated sandbox with read access |
+| `node postgres.ts flowcore` | Retained events to temporary PostgreSQL reports | Both the sandbox and the database |
+
+Follow the [setup and cleanup instructions](https://github.com/flowcore-io/flowcore-pathways/tree/main/examples/booking-replay#try-the-pathways-and-postgresql-integration) before using the database or platform. Only the separate seed command writes events. It needs an empty, isolated sandbox and permission to incur any charges. The local tests cannot verify a hosted round trip.
