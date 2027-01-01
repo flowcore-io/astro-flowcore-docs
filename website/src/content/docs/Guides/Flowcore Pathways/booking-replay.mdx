@@ -74,6 +74,8 @@ With event sourcing, the application validates a booking change and stores the a
 
 The exercise uses a closed stream and temporary tables. A live migration also needs a way to catch up with incoming writes and reconcile both versions before switching.
 
+Try [exporting the events and recovering offline](/guides/flowcore-pathways/event-recovery/). The standalone reader verifies the copy against a separate receipt. You can then estimate the storage and recovery time for your own workload.
+
 ## When a simpler solution works
 
 **One application with PostgreSQL.** If the booking transaction already saves each change, use a window function. The [SQL example](https://github.com/flowcore-io/flowcore-pathways/blob/main/examples/booking-replay/postgres.ts) computes the total after each change and picks the earliest maximum.
